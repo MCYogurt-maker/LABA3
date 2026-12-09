@@ -38,8 +38,14 @@
 SD_HandleTypeDef hsd1;
 
 /* USER CODE BEGIN PV */
-// Выравниваем массив по 32 байтам для корректной работы DMA
 uint8_t dst[512] __attribute__((aligned(32)));
+// Переменные для FatFs
+FATFS fileSystem;   // Объект файловой системы
+FIL filetest;       // Объект файла
+UINT testbyte;      // Количество записанных байт
+FRESULT result;     // Результат монтирования
+FRESULT res_open;   // Результат открытия файла
+FRESULT res_write;  // Результат записи файла
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -107,76 +113,20 @@ int main(void)
   MX_GPIO_Init();
   MX_SDMMC1_SD_Init();
   MX_FATFS_Init();
+
   /* USER CODE BEGIN 2 */
-  HAL_StatusTypeDef status;
-  uint32_t sd_timeout = 5000;
+  result = f_mount(&fileSystem, "", 1);
 
-  HAL_Delay(500);
-
-  status = HAL_SD_ReadBlocks(&hsd1, dst, 0, 1, sd_timeout);
-
-  if(status == HAL_OK) {
-      __NOP();
+  if(result == FR_OK) {
+      res_open = f_open(&filetest, "testfile.txt", FA_WRITE | FA_CREATE_ALWAYS);
+      if(res_open == FR_OK) {
+          uint8_t text_to_write[] = "I Love STM32";
+          res_write = f_write(&filetest, text_to_write, sizeof(text_to_write)-1, &testbyte);
+          f_close(&filetest);
+          HAL_Delay(500);
+          f_mount(NULL, "", 0);
+      }
   }
-
-  uint32_t fat_start = dst[14] | (dst[15] << 8);
-
-  uint32_t fat_size = dst[36] | (dst[37] << 8) | (dst[38] << 16) | (dst[39] << 24);
-
-  uint8_t num_fats = dst[16];
-
-  uint32_t fat1_addr = fat_start;
-  uint32_t fat2_addr = fat_start + fat_size;
-  uint32_t root_dir_addr = fat_start + (num_fats * fat_size);
-
-  status = HAL_SD_ReadBlocks(&hsd1, dst, fat1_addr, 1, sd_timeout);
-  __NOP();
-
-
-  status = HAL_SD_ReadBlocks(&hsd1, dst, fat2_addr, 1, sd_timeout);
-  __NOP();
-
-  status = HAL_SD_ReadBlocks(&hsd1, dst, root_dir_addr, 1, sd_timeout);
-  __NOP();
-
-  uint8_t boot_sector[512];
-  HAL_SD_ReadBlocks(&hsd1, boot_sector, 0, 1, sd_timeout);
-  uint8_t sectors_per_cluster = boot_sector[13];
-  uint32_t file_cluster = 6;
-  uint32_t file_data_addr = root_dir_addr + (file_cluster - 2) * sectors_per_cluster;
-  status = HAL_SD_ReadBlocks(&hsd1, dst, file_data_addr, 1, sd_timeout);
-  char *file_content = (char *)dst;
-
-  __NOP();
-
-  HAL_SD_ReadBlocks(&hsd1, dst, root_dir_addr, 1, sd_timeout);
-
-  dst[192] = 'E';
-  dst[193] = 'L';
-  dst[194] = 'E';
-  dst[195] = 'C';
-
-  status = HAL_SD_WriteBlocks(&hsd1, dst, root_dir_addr, 1, sd_timeout);
-
-  __NOP();
-
-  HAL_SD_ReadBlocks(&hsd1, dst, fat1_addr, 1, sd_timeout);
-
-  __NOP();
-
-  HAL_SD_ReadBlocks(&hsd1, dst, root_dir_addr, 1, sd_timeout);
-
-  uint32_t elec_cluster = dst[218] | (dst[219] << 8);
-
-  uint32_t new_cluster = dst[224 + 26] | (dst[224 + 27] << 8);
-
-  __NOP();
-
-  HAL_SD_ReadBlocks(&hsd1, dst, fat1_addr, 1, sd_timeout);
-
-  uint32_t elec_next1 = *(uint32_t*)&dst[elec_cluster * 4];       // Кластер 1
-  uint32_t elec_next2 = *(uint32_t*)&dst[elec_next1 * 4];         // Кластер 2
-  uint32_t elec_next3 = *(uint32_t*)&dst[elec_next2 * 4];         // Кластер 3
 
   __NOP();
 
@@ -202,17 +152,11 @@ void SystemClock_Config(void)
   RCC_OscInitTypeDef RCC_OscInitStruct = {0};
   RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
 
-  /** Supply configuration update enable
-  */
   HAL_PWREx_ConfigSupply(PWR_DIRECT_SMPS_SUPPLY);
-  /** Configure the main internal regulator output voltage
-  */
   __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE0);
 
   while(!__HAL_PWR_GET_FLAG(PWR_FLAG_VOSRDY)) {}
-  /** Initializes the RCC Oscillators according to the specified parameters
-  * in the RCC_OscInitTypeDef structure.
-  */
+
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
@@ -229,8 +173,7 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
-  /** Initializes the CPU, AHB and APB buses clocks
-  */
+
   RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
                               |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2
                               |RCC_CLOCKTYPE_D3PCLK1|RCC_CLOCKTYPE_D1PCLK1;
@@ -268,7 +211,10 @@ static void MX_SDMMC1_SD_Init(void)
   hsd1.Init.ClockPowerSave = SDMMC_CLOCK_POWER_SAVE_DISABLE;
   hsd1.Init.BusWide = SDMMC_BUS_WIDE_4B;
   hsd1.Init.HardwareFlowControl = SDMMC_HARDWARE_FLOW_CONTROL_DISABLE;
-  hsd1.Init.ClockDiv = 1;
+
+  // ИЗМЕНЕНО: Возвращаем ClockDiv = 4 для стабильной записи
+  hsd1.Init.ClockDiv = 4;
+
   if (HAL_SD_Init(&hsd1) != HAL_OK)
   {
     Error_Handler();
