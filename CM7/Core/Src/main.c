@@ -140,6 +140,16 @@ int main(void)
 
   __NOP();
 
+  HAL_SD_ReadBlocks(&hsd1, dst, root_dir_addr, 1, sd_timeout);
+
+  dst[192] = 'E';
+  dst[193] = 'L';
+  dst[194] = 'E';
+  dst[195] = 'C';
+
+  status = HAL_SD_WriteBlocks(&hsd1, dst, root_dir_addr, 1, sd_timeout);
+
+  __NOP();
 
   /* USER CODE END 2 */
 
