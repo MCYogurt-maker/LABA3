@@ -38,7 +38,7 @@
 SD_HandleTypeDef hsd1;
 
 /* USER CODE BEGIN PV */
-uint8_t dst[512] __attribute__((aligned(32)));
+uint8_t bmp_buffer[30054] __attribute__((aligned(32)));
 // Переменные для FatFs
 FATFS fileSystem;   // Объект файловой системы
 FIL filetest;       // Объект файла
@@ -117,18 +117,30 @@ int main(void)
   /* USER CODE BEGIN 2 */
   result = f_mount(&fileSystem, "", 1);
 
-  if(result == FR_OK) {
-      res_open = f_open(&filetest, "testfile.txt", FA_WRITE | FA_CREATE_ALWAYS);
-      if(res_open == FR_OK) {
-          uint8_t text_to_write[] = "I Love STM32";
-          res_write = f_write(&filetest, text_to_write, sizeof(text_to_write)-1, &testbyte);
-          f_close(&filetest);
-          HAL_Delay(500);
-          f_mount(NULL, "", 0);
-      }
-  }
+   if(result == FR_OK) {
+       if(f_open(&filetest, "red.bmp", FA_READ) == FR_OK) {
+           f_read(&filetest, bmp_buffer, 30054, &testbyte);
+           f_close(&filetest);
 
-  __NOP();
+           for (int y = 40; y < 60; y++) {
+               for (int x = 40; x < 60; x++) {
+                   uint32_t idx = 54 + (y * 100 + x) * 3;
+
+                   bmp_buffer[idx]     = 0xFF;
+                   bmp_buffer[idx + 1] = 0xFF;
+                   bmp_buffer[idx + 2] = 0x00;
+               }
+           }
+
+           if(f_open(&filetest, "new.bmp", FA_WRITE | FA_CREATE_ALWAYS) == FR_OK) {
+               f_write(&filetest, bmp_buffer, 30054, &testbyte);
+               f_close(&filetest);
+           }
+
+           f_mount(NULL, "", 0);
+       }
+   }
+   __NOP();
 
   /* USER CODE END 2 */
 
