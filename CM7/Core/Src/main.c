@@ -27,11 +27,17 @@
 #endif
 /* USER CODE END PD */
 
+/* Private macro -------------------------------------------------------------*/
+/* USER CODE BEGIN PM */
+
+/* USER CODE END PM */
+
 /* Private variables ---------------------------------------------------------*/
 SD_HandleTypeDef hsd1;
 
 /* USER CODE BEGIN PV */
-uint8_t dst[512]; // Буфер для чтения 0-го сектора
+// Выравниваем массив по 32 байтам для корректной работы DMA
+uint8_t dst[512] __attribute__((aligned(32)));
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -42,12 +48,20 @@ static void MX_SDMMC1_SD_Init(void);
 
 /* USER CODE END PFP */
 
+/* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
 /* USER CODE END 0 */
 
+/**
+  * @brief  The application entry point.
+  * @retval int
+  */
 int main(void)
 {
+  /* USER CODE BEGIN 1 */
+
+  /* USER CODE END 1 */
 /* USER CODE BEGIN Boot_Mode_Sequence_0 */
   int32_t timeout;
 /* USER CODE END Boot_Mode_Sequence_0 */
@@ -57,14 +71,18 @@ int main(void)
   while((__HAL_RCC_GET_FLAG(RCC_FLAG_D2CKRDY) != RESET) && (timeout-- > 0));
   if ( timeout < 0 )
   {
-    Error_Handler();
+  Error_Handler();
   }
 /* USER CODE END Boot_Mode_Sequence_1 */
+  /* MCU Configuration--------------------------------------------------------*/
 
   HAL_Init();
 
-  SystemClock_Config();
+  /* USER CODE BEGIN Init */
 
+  /* USER CODE END Init */
+
+  SystemClock_Config();
 /* USER CODE BEGIN Boot_Mode_Sequence_2 */
   __HAL_RCC_HSEM_CLK_ENABLE();
   HAL_HSEM_FastTake(HSEM_ID_0);
@@ -73,7 +91,7 @@ int main(void)
   while((__HAL_RCC_GET_FLAG(RCC_FLAG_D2CKRDY) == RESET) && (timeout-- > 0));
   if ( timeout < 0 )
   {
-    Error_Handler();
+  Error_Handler();
   }
 /* USER CODE END Boot_Mode_Sequence_2 */
 
@@ -84,22 +102,45 @@ int main(void)
   HAL_StatusTypeDef status;
   uint32_t sd_timeout = 5000;
 
-  // Даем карте время после инициализации
   HAL_Delay(500);
 
-  // Читаем 0-й блок (Boot Sector)
   status = HAL_SD_ReadBlocks(&hsd1, dst, 0, 1, sd_timeout);
 
-  // ПРОВЕРКА СТАТУСА (вот он, твой if)
-  if (status == HAL_OK) {
-      // Если чтение успешно, создаем указатель на тип файловой системы
-      char *fs_type = (char *)&dst[82];
+  if(status == HAL_OK) {
       __NOP();
-  } else {
-      // Если ошибка, программа уйдет в бесконечный цикл
-      // (Здесь тоже можно поставить точку останова, чтобы посмотреть hsd1.ErrorCode)
-      Error_Handler();
   }
+
+  uint32_t fat_start = dst[14] | (dst[15] << 8);
+
+  uint32_t fat_size = dst[36] | (dst[37] << 8) | (dst[38] << 16) | (dst[39] << 24);
+
+  uint8_t num_fats = dst[16];
+
+  uint32_t fat1_addr = fat_start;
+  uint32_t fat2_addr = fat_start + fat_size;
+  uint32_t root_dir_addr = fat_start + (num_fats * fat_size);
+
+  status = HAL_SD_ReadBlocks(&hsd1, dst, fat1_addr, 1, sd_timeout);
+  __NOP();
+
+
+  status = HAL_SD_ReadBlocks(&hsd1, dst, fat2_addr, 1, sd_timeout);
+  __NOP();
+
+  status = HAL_SD_ReadBlocks(&hsd1, dst, root_dir_addr, 1, sd_timeout);
+  __NOP();
+
+  uint8_t boot_sector[512];
+  HAL_SD_ReadBlocks(&hsd1, boot_sector, 0, 1, sd_timeout);
+  uint8_t sectors_per_cluster = boot_sector[13];
+  uint32_t file_cluster = 6;
+  uint32_t file_data_addr = root_dir_addr + (file_cluster - 2) * sectors_per_cluster;
+  status = HAL_SD_ReadBlocks(&hsd1, dst, file_data_addr, 1, sd_timeout);
+  char *file_content = (char *)dst;
+
+  __NOP();
+
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -133,7 +174,7 @@ void SystemClock_Config(void)
   RCC_OscInitStruct.PLL.PLLM = 5;
   RCC_OscInitStruct.PLL.PLLN = 192;
   RCC_OscInitStruct.PLL.PLLP = 2;
-  RCC_OscInitStruct.PLL.PLLQ = 10; // 96 МГц на PLL1Q
+  RCC_OscInitStruct.PLL.PLLQ = 10;
   RCC_OscInitStruct.PLL.PLLR = 2;
   RCC_OscInitStruct.PLL.PLLRGE = RCC_PLL1VCIRANGE_2;
   RCC_OscInitStruct.PLL.PLLVCOSEL = RCC_PLL1VCOWIDE;
@@ -167,7 +208,7 @@ static void MX_SDMMC1_SD_Init(void)
   hsd1.Init.BusWide = SDMMC_BUS_WIDE_4B;
   hsd1.Init.HardwareFlowControl = SDMMC_HARDWARE_FLOW_CONTROL_DISABLE;
 
-  // ИЗМЕНЕНО: ClockDiv = 4 для стабильной работы на плате
+  // ИЗМЕНЕНО ДЛЯ СТАБИЛЬНОСТИ: ClockDiv = 4
   hsd1.Init.ClockDiv = 4;
 
   if (HAL_SD_Init(&hsd1) != HAL_OK)
