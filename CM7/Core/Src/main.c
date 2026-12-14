@@ -38,6 +38,7 @@
 SD_HandleTypeDef hsd1;
 
 /* USER CODE BEGIN PV */
+int git;
 uint8_t bmp_buffer[30054] __attribute__((aligned(32)));
 // Переменные для FatFs
 FATFS fileSystem;   // Объект файловой системы
